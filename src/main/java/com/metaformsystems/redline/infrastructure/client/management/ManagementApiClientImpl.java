@@ -74,7 +74,7 @@ public class ManagementApiClientImpl implements ManagementApiClient {
         var token = getToken(participantContextId);
 
         controlPlaneWebClient.post()
-                .uri("/v5beta/participants/%s/assets".formatted(participantContextId))
+                .uri("/v5/participants/%s/assets".formatted(participantContextId))
                 .header("Authorization", "Bearer %s".formatted(token))
                 .bodyValue(asset)
                 .retrieve()
@@ -85,7 +85,7 @@ public class ManagementApiClientImpl implements ManagementApiClient {
     @Override
     public List<Map<String, Object>> queryAssets(String participantContextId, QuerySpec query) {
         return controlPlaneWebClient.post()
-                .uri("/v5beta/participants/{participantContextId}/assets/request", encode(participantContextId))
+                .uri("/v5/participants/{participantContextId}/assets/request", encode(participantContextId))
                 .header("Authorization", "Bearer " + getToken(participantContextId))
                 .bodyValue(query)
                 .retrieve()
@@ -97,7 +97,7 @@ public class ManagementApiClientImpl implements ManagementApiClient {
     @Override
     public void deleteAsset(String participantContextId, String assetId) {
         controlPlaneWebClient.delete()
-                .uri("/v5beta/participants/{participantContextId}/assets/{assetId}", encode(participantContextId), assetId)
+                .uri("/v5/participants/{participantContextId}/assets/{assetId}", encode(participantContextId), assetId)
                 .header("Authorization", "Bearer " + getToken(participantContextId))
                 .retrieve()
                 .toBodilessEntity()
@@ -107,7 +107,7 @@ public class ManagementApiClientImpl implements ManagementApiClient {
     @Override
     public void createPolicy(String participantContextId, NewPolicyDefinition policy) {
         controlPlaneWebClient.post()
-                .uri("/v5beta/participants/%s/policydefinitions".formatted(participantContextId))
+                .uri("/v5/participants/%s/policydefinitions".formatted(participantContextId))
                 .header("Authorization", "Bearer %s".formatted(getToken(participantContextId)))
                 .bodyValue(policy)
                 .retrieve()
@@ -118,7 +118,7 @@ public class ManagementApiClientImpl implements ManagementApiClient {
     @Override
     public List<Map<String, Object>> queryPolicyDefinitions(String participantContextId, QuerySpec query) {
         return controlPlaneWebClient.post()
-                .uri("/v5beta/participants/{participantContextId}/policydefinitions/request", encode(participantContextId))
+                .uri("/v5/participants/{participantContextId}/policydefinitions/request", encode(participantContextId))
                 .header("Authorization", "Bearer " + getToken(participantContextId))
                 .bodyValue(query)
                 .retrieve()
@@ -130,7 +130,7 @@ public class ManagementApiClientImpl implements ManagementApiClient {
     @Override
     public void deletePolicyDefinition(String participantContextId, String policyId) {
         controlPlaneWebClient.delete()
-                .uri("/v5beta/participants/{participantContextId}/policydefinitions/{policyId}", encode(participantContextId), policyId)
+                .uri("/v5/participants/{participantContextId}/policydefinitions/{policyId}", encode(participantContextId), policyId)
                 .header("Authorization", "Bearer " + getToken(participantContextId))
                 .retrieve()
                 .toBodilessEntity()
@@ -139,7 +139,7 @@ public class ManagementApiClientImpl implements ManagementApiClient {
 
     public void createContractDefinition(String participantContextId, NewContractDefinition contractDefinition) {
         controlPlaneWebClient.post()
-                .uri("/v5beta/participants/%s/contractdefinitions".formatted(participantContextId))
+                .uri("/v5/participants/%s/contractdefinitions".formatted(participantContextId))
                 .header("Authorization", "Bearer %s".formatted(getToken(participantContextId)))
                 .bodyValue(contractDefinition)
                 .retrieve()
@@ -150,7 +150,7 @@ public class ManagementApiClientImpl implements ManagementApiClient {
     @Override
     public List<Map<String, Object>> queryContractDefinitions(String participantContextId, QuerySpec query) {
         return controlPlaneWebClient.post()
-                .uri("/v5beta/participants/{participantContextId}/contractdefinitions/request", participantContextId)
+                .uri("/v5/participants/{participantContextId}/contractdefinitions/request", participantContextId)
                 .header("Authorization", "Bearer " + getToken(participantContextId))
                 .bodyValue(query)
                 .retrieve()
@@ -162,7 +162,7 @@ public class ManagementApiClientImpl implements ManagementApiClient {
     @Override
     public void deleteContractDefinition(String participantContextId, String contractDefinitionId) {
         controlPlaneWebClient.delete()
-                .uri("/v5beta/participants/{participantContextId}/contractdefinitions/{id}", participantContextId, contractDefinitionId)
+                .uri("/v5/participants/{participantContextId}/contractdefinitions/{id}", participantContextId, contractDefinitionId)
                 .header("Authorization", "Bearer " + getToken(participantContextId))
                 .retrieve()
                 .toBodilessEntity()
@@ -179,7 +179,7 @@ public class ManagementApiClientImpl implements ManagementApiClient {
             throw new RuntimeException(e);
         }
         var response = controlPlaneWebClient.post()
-                .uri("/v5beta/participants/{participantContextId}/contractnegotiations", participantContextId)
+                .uri("/v5/participants/{participantContextId}/contractnegotiations", participantContextId)
                 .header("Authorization", "Bearer " + getToken(participantContextId))
                 .bodyValue(negotiationRequest)
                 .retrieve()
@@ -193,7 +193,7 @@ public class ManagementApiClientImpl implements ManagementApiClient {
     @Override
     public ContractNegotiation getContractNegotiation(String participantContextId, String negotiationId) {
         return controlPlaneWebClient.get()
-                .uri("/v5beta/participants/{participantContextId}/contractnegotiations/{id}", participantContextId, negotiationId)
+                .uri("/v5/participants/{participantContextId}/contractnegotiations/{id}", participantContextId, negotiationId)
                 .header("Authorization", "Bearer " + getToken(participantContextId))
                 .retrieve()
                 .bodyToMono(new ParameterizedTypeReference<ContractNegotiation>() {
@@ -204,7 +204,7 @@ public class ManagementApiClientImpl implements ManagementApiClient {
     @Override
     public List<Map<String, Object>> queryContractNegotiations(String participantContextId, QuerySpec query) {
         return controlPlaneWebClient.post()
-                .uri("/v5beta/participants/{participantContextId}/contractnegotiations/request", encode(participantContextId))
+                .uri("/v5/participants/{participantContextId}/contractnegotiations/request", encode(participantContextId))
                 .header("Authorization", "Bearer " + getToken(participantContextId))
                 .bodyValue(query)
                 .retrieve()
@@ -218,7 +218,7 @@ public class ManagementApiClientImpl implements ManagementApiClient {
 
         var token = tokenProvider.getToken(null, "management-api:write management-api:read");
         controlPlaneWebClient.post()
-                .uri("/v5beta/celexpressions")
+                .uri("/v5/celexpressions")
                 .header("Authorization", "Bearer %s".formatted(token))
                 .bodyValue(celExpression)
                 .retrieve()
@@ -243,7 +243,7 @@ public class ManagementApiClientImpl implements ManagementApiClient {
     @Override
     public List<TransferProcess> listTransferProcesses(String participantContextId) {
         return controlPlaneWebClient.post()
-                .uri("/v5beta/participants/{participantContextId}/transferprocesses/request", participantContextId)
+                .uri("/v5/participants/{participantContextId}/transferprocesses/request", participantContextId)
                 .header("Authorization", "Bearer " + getToken(participantContextId))
                 .retrieve()
                 .bodyToMono(new ParameterizedTypeReference<List<TransferProcess>>() {
@@ -254,7 +254,7 @@ public class ManagementApiClientImpl implements ManagementApiClient {
     @Override
     public String initiateTransferProcess(String participantContextId, TransferRequest request) {
         var response = controlPlaneWebClient.post()
-                .uri("/v5beta/participants/{participantContextId}/transferprocesses", participantContextId)
+                .uri("/v5/participants/{participantContextId}/transferprocesses", participantContextId)
                 .header("Authorization", "Bearer " + getToken(participantContextId))
                 .bodyValue(request)
                 .retrieve()
@@ -268,7 +268,7 @@ public class ManagementApiClientImpl implements ManagementApiClient {
     @Override
     public TransferProcess getTransferProcess(String participantContextId, String transferProcessId) {
         return controlPlaneWebClient.get()
-                .uri("/v5beta/participants/{participantContextId}/transferprocesses/{transferProcessId}", participantContextId, transferProcessId)
+                .uri("/v5/participants/{participantContextId}/transferprocesses/{transferProcessId}", participantContextId, transferProcessId)
                 .header("Authorization", "Bearer " + getToken(participantContextId))
                 .retrieve()
                 .bodyToMono(TransferProcess.class)
@@ -278,7 +278,7 @@ public class ManagementApiClientImpl implements ManagementApiClient {
     @Override
     public Catalog getCatalog(String participantContextId, CatalogRequest request) {
         return controlPlaneWebClient.post()
-                .uri("/v5beta/participants/%s/catalog/request".formatted(participantContextId))
+                .uri("/v5/participants/%s/catalog/request".formatted(participantContextId))
                 .header("Authorization", "Bearer " + getToken(participantContextId))
                 .bodyValue(request)
                 .retrieve()
@@ -290,7 +290,7 @@ public class ManagementApiClientImpl implements ManagementApiClient {
     @Override
     public void prepareDataplane(String participantContextId, DataplaneRegistration dataplaneRegistration) {
         controlPlaneWebClient.put()
-                .uri("/v5beta/participants/%s/dataplanes".formatted(participantContextId))
+                .uri("/v5/participants/%s/dataplanes".formatted(participantContextId))
                 .header("Authorization", "Bearer %s".formatted(getToken(participantContextId)))
                 .bodyValue(dataplaneRegistration)
                 .retrieve()
@@ -301,7 +301,7 @@ public class ManagementApiClientImpl implements ManagementApiClient {
     @Override
     public List<ContractNegotiation> listContracts(String participantContextId) {
         return controlPlaneWebClient.post()
-                .uri("/v5beta/participants/{participantContextId}/contractnegotiations/request", participantContextId)
+                .uri("/v5/participants/{participantContextId}/contractnegotiations/request", participantContextId)
                 .header("Authorization", "Bearer " + getToken(participantContextId))
                 .contentType(MediaType.APPLICATION_JSON)
                 .retrieve()
@@ -313,7 +313,7 @@ public class ManagementApiClientImpl implements ManagementApiClient {
     @Override
     public ContractAgreement getAgreement(String participantContextId, String negotiationId) {
         return controlPlaneWebClient.get()
-                .uri("/v5beta/participants/{participantContextId}/contractnegotiations/{negotiationId}/agreement", participantContextId, negotiationId)
+                .uri("/v5/participants/{participantContextId}/contractnegotiations/{negotiationId}/agreement", participantContextId, negotiationId)
                 .header("Authorization", "Bearer " + getToken(participantContextId))
                 .retrieve()
                 .bodyToMono(ContractAgreement.class)

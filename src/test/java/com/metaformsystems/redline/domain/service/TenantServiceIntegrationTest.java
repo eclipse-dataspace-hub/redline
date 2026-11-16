@@ -30,6 +30,7 @@ import com.metaformsystems.redline.domain.repository.DataspaceRepository;
 import com.metaformsystems.redline.domain.repository.ParticipantRepository;
 import com.metaformsystems.redline.domain.repository.ServiceProviderRepository;
 import com.metaformsystems.redline.domain.repository.TenantRepository;
+import jakarta.persistence.EntityManager;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import org.junit.jupiter.api.AfterEach;
@@ -55,6 +56,7 @@ import static com.metaformsystems.redline.TestData.PARTICIPANT_PROFILE_RESPONSE;
 import static com.metaformsystems.redline.TestData.VAULT_CREDENTIAL_RESPONSE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 
@@ -75,6 +77,8 @@ class TenantServiceIntegrationTest {
     private MockWebServer mockWebServer;
     @Autowired
     private TenantService tenantService;
+    @Autowired
+    private EntityManager entityManager;
     @Autowired
     private TenantRepository tenantRepository;
     @Autowired
@@ -123,21 +127,23 @@ class TenantServiceIntegrationTest {
 
     @Test
     void shouldRegisterTenant() {
-        var infos = List.of(new DataspaceInfo(dataspace.getId(), List.of(), List.of(), Map.of()));
+        var infos = List.of(new DataspaceInfo(dataspace.getId(), List.of(), List.of(), Map.of("key", "value")));
         var registration = new TenantRegistration("Test Tenant", infos);
 
         var tenantResource = tenantService.registerTenant(serviceProvider.getId(), registration);
+        flushAndClear();
         var tenant = tenantRepository.findById(tenantResource.id()).orElseThrow();
 
         assertThat(tenantResource).isNotNull();
         assertThat(tenant.getName()).isEqualTo("Test Tenant");
-        assertThat(tenant.getServiceProvider()).isEqualTo(serviceProvider);
+        assertThat(tenant.getServiceProvider().getId()).isEqualTo(serviceProvider.getId());
         assertThat(tenant.getParticipants()).hasSize(1);
 
         var participant = tenant.getParticipants().iterator().next();
         assertThat(participant.getIdentifier()).isEqualTo("Test Tenant");
         assertThat(participant.getDataspaceInfos()).hasSize(1);
         assertThat(participant.getDataspaceInfos().iterator().next().getDataspaceId()).isEqualTo(dataspace.getId());
+        assertThat(participant.getDataspaceInfos().iterator().next().getProperties()).containsEntry("key", "value");
     }
 
     @Test
@@ -742,6 +748,298 @@ class TenantServiceIntegrationTest {
                 tenantService.getParticipantDataspaces(999L)))
                 .isInstanceOf(ObjectNotFoundException.class)
                 .hasMessageContaining("Participant not found with id: 999");
+    }
+
+    @Test
+    void shouldOnboardTenantToDataspace() {
+        var initialInfos = List.of(new DataspaceInfo(dataspace.getId(), List.of(), List.of(), Map.of()));
+        var registration = new TenantRegistration("Test Tenant", initialInfos);
+        var tenant = tenantService.registerTenant(serviceProvider.getId(), registration);
+
+        var newDataspace = new Dataspace();
+        newDataspace.setName("Second Dataspace");
+        var newDataspaceId = dataspaceRepository.save(newDataspace).getId();
+        flushAndClear();
+
+        var request = new DataspaceInfo(newDataspaceId, List.of("agreement1"), List.of("role1"), Map.of("key", "value"));
+        var result = tenantService.onboardToDataspace(serviceProvider.getId(), tenant.id(), request);
+
+        assertThat(result).isNotNull();
+        assertThat(result.participants()).hasSize(1);
+        assertThat(result.participants().getFirst().dataspaceInfos()).hasSize(2);
+
+        flushAndClear();
+        var saved = participantRepository.findById(result.participants().getFirst().id()).orElseThrow();
+        var info = saved.getDataspaceInfos().stream()
+                .filter(i -> i.getDataspaceId().equals(newDataspaceId))
+                .findFirst().orElseThrow();
+        assertThat(info.getAgreementTypes()).containsExactly("agreement1");
+        assertThat(info.getRoles()).containsExactly("role1");
+        assertThat(info.getProperties()).containsEntry("key", "value");
+    }
+
+    @Test
+    void shouldOnboardTenantToDataspace_updateExistingMembership() {
+        var infos = List.of(new DataspaceInfo(dataspace.getId(), List.of(), List.of(), Map.of()));
+        var registration = new TenantRegistration("Test Tenant", infos);
+        var tenant = tenantService.registerTenant(serviceProvider.getId(), registration);
+
+        var participantId = tenant.participants().getFirst().id();
+        var membershipId = tenant.participants().getFirst().dataspaceInfos().getFirst().getId();
+        tenantService.createPartnerReference(serviceProvider.getId(), tenant.id(), participantId, dataspace.getId(),
+                new PartnerReferenceRequest("did:web:partner.com", "Partner"));
+        flushAndClear();
+
+        var request = new DataspaceInfo(dataspace.getId(), List.of("updated-agreement"), List.of("updated-role"), Map.of("k", "v"));
+        var result = tenantService.onboardToDataspace(serviceProvider.getId(), tenant.id(), request);
+
+        assertThat(result.participants().getFirst().dataspaceInfos()).hasSize(1);
+        flushAndClear();
+        var saved = participantRepository.findById(participantId).orElseThrow();
+        assertThat(saved.getDataspaceInfos()).hasSize(1);
+        var info = saved.getDataspaceInfos().iterator().next();
+        assertThat(info.getId()).isEqualTo(membershipId);
+        assertThat(info.getAgreementTypes()).containsExactly("updated-agreement");
+        assertThat(info.getRoles()).containsExactly("updated-role");
+        assertThat(info.getProperties()).containsEntry("k", "v");
+        assertThat(info.getPartners()).extracting(PartnerReference::identifier).containsExactly("did:web:partner.com");
+    }
+
+    @Test
+    void shouldOnboardTenantToDataspace_whenTenantNotFound() {
+        var request = new DataspaceInfo(dataspace.getId(), List.of(), List.of(), Map.of());
+
+        assertThat(org.assertj.core.api.Assertions.catchThrowable(() ->
+                tenantService.onboardToDataspace(serviceProvider.getId(), 999L, request)))
+                .isInstanceOf(ObjectNotFoundException.class)
+                .hasMessageContaining("Tenant not found with id: 999");
+    }
+
+    @Test
+    void shouldOnboardTenantToDataspace_whenDataspaceNotFound() {
+        var infos = List.of(new DataspaceInfo(dataspace.getId(), List.of(), List.of(), Map.of()));
+        var registration = new TenantRegistration("Test Tenant", infos);
+        var tenant = tenantService.registerTenant(serviceProvider.getId(), registration);
+
+        var request = new DataspaceInfo(999L, List.of(), List.of(), Map.of());
+
+        assertThat(org.assertj.core.api.Assertions.catchThrowable(() ->
+                tenantService.onboardToDataspace(serviceProvider.getId(), tenant.id(), request)))
+                .isInstanceOf(ObjectNotFoundException.class)
+                .hasMessageContaining("Dataspace not found with id: 999");
+    }
+
+    @Test
+    void shouldOnboardTenantToDataspace_whenTenantDoesNotBelongToProvider() {
+        var otherProvider = new ServiceProvider();
+        otherProvider.setName("Other Provider");
+        otherProvider = serviceProviderRepository.save(otherProvider);
+
+        var infos = List.of(new DataspaceInfo(dataspace.getId(), List.of(), List.of(), Map.of()));
+        var registration = new TenantRegistration("Test Tenant", infos);
+        var tenant = tenantService.registerTenant(otherProvider.getId(), registration);
+
+        var request = new DataspaceInfo(dataspace.getId(), List.of(), List.of(), Map.of());
+
+        assertThat(org.assertj.core.api.Assertions.catchThrowable(() ->
+                tenantService.onboardToDataspace(serviceProvider.getId(), tenant.id(), request)))
+                .isInstanceOf(ObjectNotFoundException.class)
+                .hasMessageContaining("does not belong to service provider");
+    }
+
+    @Test
+    void shouldOnboardTenantToDataspace_whenDataspaceIdMissing() {
+        var infos = List.of(new DataspaceInfo(dataspace.getId(), List.of(), List.of(), Map.of()));
+        var registration = new TenantRegistration("Test Tenant", infos);
+        var tenant = tenantService.registerTenant(serviceProvider.getId(), registration);
+
+        var request = new DataspaceInfo(null, List.of(), List.of(), Map.of());
+
+        assertThat(org.assertj.core.api.Assertions.catchThrowable(() ->
+                tenantService.onboardToDataspace(serviceProvider.getId(), tenant.id(), request)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("dataspaceId must be provided");
+    }
+
+    @Test
+    void shouldOffboardTenantFromDataspace() {
+        var secondDataspace = new Dataspace();
+        secondDataspace.setName("Second Dataspace");
+        secondDataspace = dataspaceRepository.save(secondDataspace);
+
+        var infos = List.of(
+                new DataspaceInfo(dataspace.getId(), List.of(), List.of(), Map.of()),
+                new DataspaceInfo(secondDataspace.getId(), List.of(), List.of(), Map.of()));
+        var registration = new TenantRegistration("Test Tenant", infos);
+        var tenant = tenantService.registerTenant(serviceProvider.getId(), registration);
+
+        var membershipId = tenant.participants().getFirst().dataspaceInfos().stream()
+                .filter(info -> info.getDataspaceId().equals(dataspace.getId()))
+                .findFirst().orElseThrow().getId();
+        tenantService.createPartnerReference(serviceProvider.getId(), tenant.id(), tenant.participants().getFirst().id(),
+                dataspace.getId(), new PartnerReferenceRequest("did:web:partner.com", "Partner"));
+        flushAndClear();
+
+        var result = tenantService.offboardFromDataspace(serviceProvider.getId(), tenant.id(), dataspace.getId());
+
+        assertThat(result.participants()).hasSize(1);
+        assertThat(result.participants().getFirst().dataspaceInfos()).hasSize(1);
+        assertThat(result.participants().getFirst().dataspaceInfos().getFirst().getDataspaceId()).isEqualTo(secondDataspace.getId());
+
+        flushAndClear();
+        assertThat(entityManager.find(com.metaformsystems.redline.domain.entity.DataspaceInfo.class, membershipId)).isNull();
+        var partnerCount = (Number) entityManager.createNativeQuery("SELECT COUNT(*) FROM dataspace_info_partners WHERE dataspace_info_id = :id")
+                .setParameter("id", membershipId).getSingleResult();
+        assertThat(partnerCount.longValue()).isZero();
+        var saved = participantRepository.findById(result.participants().getFirst().id()).orElseThrow();
+        assertThat(saved.getDataspaceInfos()).hasSize(1);
+        assertThat(saved.getDataspaceInfos().iterator().next().getDataspaceId()).isEqualTo(secondDataspace.getId());
+    }
+
+    @Test
+    void shouldOffboardTenantFromDataspace_whenNotAMember() {
+        var infos = List.of(new DataspaceInfo(dataspace.getId(), List.of(), List.of(), Map.of()));
+        var registration = new TenantRegistration("Test Tenant", infos);
+        var tenant = tenantService.registerTenant(serviceProvider.getId(), registration);
+
+        assertThat(org.assertj.core.api.Assertions.catchThrowable(() ->
+                tenantService.offboardFromDataspace(serviceProvider.getId(), tenant.id(), 999L)))
+                .isInstanceOf(ObjectNotFoundException.class)
+                .hasMessageContaining("is not a member of dataspace");
+    }
+
+    @Test
+    void shouldOffboardTenantFromDataspace_whenTenantNotFound() {
+        assertThat(org.assertj.core.api.Assertions.catchThrowable(() ->
+                tenantService.offboardFromDataspace(serviceProvider.getId(), 999L, dataspace.getId())))
+                .isInstanceOf(ObjectNotFoundException.class)
+                .hasMessageContaining("Tenant not found with id: 999");
+    }
+
+    @Test
+    void shouldOnboardTenantToDataspace_whenNoParticipantExists() {
+        var tenant = new Tenant();
+        tenant.setName("Test Tenant");
+        tenant.setServiceProvider(serviceProvider);
+        var tenantId = tenantRepository.save(tenant).getId();
+        flushAndClear();
+
+        var result = tenantService.onboardToDataspace(serviceProvider.getId(), tenantId,
+                new DataspaceInfo(dataspace.getId(), null, null, null));
+
+        assertThat(result.participants()).hasSize(1);
+        var participant = result.participants().getFirst();
+        assertThat(participant.id()).isNotNull();
+        assertThat(participant.identifier()).isEqualTo("Test Tenant");
+        assertThat(participant.dataspaceInfos().getFirst().getId()).isNotNull();
+        flushAndClear();
+        var saved = tenantRepository.findById(tenantId).orElseThrow();
+        assertThat(saved.getParticipants()).hasSize(1);
+        var info = saved.getParticipants().iterator().next().getDataspaceInfos().iterator().next();
+        assertThat(info.getDataspaceId()).isEqualTo(dataspace.getId());
+        assertThat(info.getRoles()).isEmpty();
+        assertThat(info.getAgreementTypes()).isEmpty();
+        assertThat(info.getProperties()).isEmpty();
+    }
+
+    @Test
+    void shouldOnboardTenantToDataspace_clearOmittedMetadata() {
+        var tenant = tenantService.registerTenant(serviceProvider.getId(), new TenantRegistration("Test Tenant",
+                List.of(new DataspaceInfo(dataspace.getId(), List.of("agreement"), List.of("role"), Map.of("key", "value")))));
+        flushAndClear();
+
+        tenantService.onboardToDataspace(serviceProvider.getId(), tenant.id(), new DataspaceInfo(dataspace.getId(), null, null, null));
+
+        flushAndClear();
+        var saved = participantRepository.findById(tenant.participants().getFirst().id()).orElseThrow();
+        var info = saved.getDataspaceInfos().iterator().next();
+        assertThat(info.getRoles()).isEmpty();
+        assertThat(info.getAgreementTypes()).isEmpty();
+        assertThat(info.getProperties()).isEmpty();
+    }
+
+    @Test
+    void shouldOnboardTenantToDataspace_selectExistingMemberAmongMultipleParticipants() {
+        var tenant = tenantService.registerTenant(serviceProvider.getId(), new TenantRegistration("Test Tenant",
+                List.of(new DataspaceInfo(dataspace.getId(), List.of(), List.of(), Map.of()))));
+        var entity = tenantRepository.findById(tenant.id()).orElseThrow();
+        var otherParticipant = new Participant();
+        otherParticipant.setIdentifier("Other identity");
+        entity.addParticipant(otherParticipant);
+        var otherParticipantId = participantRepository.save(otherParticipant).getId();
+        flushAndClear();
+
+        tenantService.onboardToDataspace(serviceProvider.getId(), tenant.id(),
+                new DataspaceInfo(dataspace.getId(), List.of(), List.of("updated-role"), Map.of()));
+
+        flushAndClear();
+        var member = participantRepository.findById(tenant.participants().getFirst().id()).orElseThrow();
+        assertThat(member.getDataspaceInfos()).hasSize(1);
+        assertThat(member.getDataspaceInfos().iterator().next().getRoles()).containsExactly("updated-role");
+        assertThat(participantRepository.findById(otherParticipantId).orElseThrow().getDataspaceInfos()).isEmpty();
+    }
+
+    @Test
+    void shouldNotOnboardTenantToDataspace_whenParticipantSelectionIsAmbiguous() {
+        var tenant = tenantService.registerTenant(serviceProvider.getId(), new TenantRegistration("Test Tenant", List.of()));
+        var entity = tenantRepository.findById(tenant.id()).orElseThrow();
+        var otherParticipant = new Participant();
+        otherParticipant.setIdentifier("Other identity");
+        entity.addParticipant(otherParticipant);
+        participantRepository.save(otherParticipant);
+        flushAndClear();
+
+        assertThatThrownBy(() -> tenantService.onboardToDataspace(serviceProvider.getId(), tenant.id(),
+                new DataspaceInfo(dataspace.getId(), List.of(), List.of(), Map.of())))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Cannot select a unique participant");
+        assertThat(tenantRepository.findById(tenant.id()).orElseThrow().getParticipants())
+                .allSatisfy(p -> assertThat(p.getDataspaceInfos()).isEmpty());
+    }
+
+    @Test
+    void shouldNotOnboardTenantToDataspace_whenRequestIsNull() {
+        assertThatThrownBy(() -> tenantService.onboardToDataspace(serviceProvider.getId(), 999L, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("dataspaceId must be provided");
+    }
+
+    @Test
+    void shouldOffboardTenantFromDataspace_removeAllMembershipsAndKeepParticipants() {
+        var tenant = tenantService.registerTenant(serviceProvider.getId(), new TenantRegistration("Test Tenant",
+                List.of(new DataspaceInfo(dataspace.getId(), List.of(), List.of(), Map.of()))));
+        var entity = tenantRepository.findById(tenant.id()).orElseThrow();
+        var otherParticipant = new Participant();
+        otherParticipant.setIdentifier("Other identity");
+        var info = new com.metaformsystems.redline.domain.entity.DataspaceInfo();
+        info.setDataspaceId(dataspace.getId());
+        otherParticipant.getDataspaceInfos().add(info);
+        entity.addParticipant(otherParticipant);
+        participantRepository.save(otherParticipant);
+        flushAndClear();
+
+        var result = tenantService.offboardFromDataspace(serviceProvider.getId(), tenant.id(), dataspace.getId());
+
+        assertThat(result.participants()).hasSize(2).allSatisfy(p -> assertThat(p.dataspaceInfos()).isEmpty());
+        flushAndClear();
+        assertThat(tenantRepository.findById(tenant.id()).orElseThrow().getParticipants())
+                .hasSize(2).allSatisfy(p -> assertThat(p.getDataspaceInfos()).isEmpty());
+    }
+
+    @Test
+    void shouldNotOffboardTenantFromDataspace_whenTenantDoesNotBelongToProvider() {
+        var tenant = tenantService.registerTenant(serviceProvider.getId(), new TenantRegistration("Test Tenant",
+                List.of(new DataspaceInfo(dataspace.getId(), List.of(), List.of(), Map.of()))));
+
+        assertThatThrownBy(() -> tenantService.offboardFromDataspace(999L, tenant.id(), dataspace.getId()))
+                .isInstanceOf(ObjectNotFoundException.class)
+                .hasMessageContaining("does not belong to service provider");
+        assertThat(participantRepository.findById(tenant.participants().getFirst().id()).orElseThrow().getDataspaceInfos()).hasSize(1);
+    }
+
+    private void flushAndClear() {
+        entityManager.flush();
+        entityManager.clear();
     }
 
 }

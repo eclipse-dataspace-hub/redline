@@ -15,6 +15,7 @@
 package com.metaformsystems.redline.api.controller;
 
 import com.metaformsystems.redline.api.dto.request.DataPlaneRegistrationRequest;
+import com.metaformsystems.redline.api.dto.request.DataspaceInfo;
 import com.metaformsystems.redline.api.dto.request.DataspaceRequest;
 import com.metaformsystems.redline.api.dto.request.ParticipantDeployment;
 import com.metaformsystems.redline.api.dto.request.PartnerReferenceRequest;
@@ -35,6 +36,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -250,6 +252,42 @@ public class TenantController {
         var dataspaces = tenantService.getParticipantDataspaces(participantId);
         // TODO auth check for provider access
         return ResponseEntity.ok(dataspaces);
+    }
+
+    @PostMapping("service-providers/{serviceProviderId}/tenants/{tenantId}/dataspaces")
+//    @PreAuthorize("hasRole('USER')")
+    @Operation(summary = "Onboard a tenant to a dataspace", description = "Adds or updates local dataspace membership metadata for a registered tenant's participant. An existing membership selects the participant; otherwise the tenant must have at most one participant. Omitted roles, agreement types, and properties are reset to empty; partner references are preserved. This does not deploy participant resources.")
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "Tenant successfully onboarded to the dataspace",
+                    content = @Content(schema = @Schema(implementation = Tenant.class))),
+            @ApiResponse(responseCode = "400", description = "Invalid onboarding data or ambiguous participant selection"),
+            @ApiResponse(responseCode = "404", description = "Service provider, tenant, or dataspace not found")
+    })
+    @Parameter(name = "serviceProviderId", description = "Database ID of the service provider", required = true)
+    @Parameter(name = "tenantId", description = "Database ID of the tenant", required = true)
+    public ResponseEntity<Tenant> onboardTenantToDataspace(@PathVariable Long serviceProviderId,
+                                                           @PathVariable Long tenantId,
+                                                           @RequestBody DataspaceInfo request) {
+        var tenant = tenantService.onboardToDataspace(serviceProviderId, tenantId, request);
+        return ResponseEntity.ok(tenant);
+    }
+
+    @DeleteMapping("service-providers/{serviceProviderId}/tenants/{tenantId}/dataspaces/{dataspaceId}")
+//    @PreAuthorize("hasRole('USER')")
+    @Operation(summary = "Remove a tenant from a dataspace", description = "Removes local dataspace membership metadata, including partner references, from all of the tenant's participants. This does not deprovision participant resources.")
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "Tenant successfully removed from the dataspace",
+                    content = @Content(schema = @Schema(implementation = Tenant.class))),
+            @ApiResponse(responseCode = "404", description = "Service provider, tenant, or dataspace membership not found")
+    })
+    @Parameter(name = "serviceProviderId", description = "Database ID of the service provider", required = true)
+    @Parameter(name = "tenantId", description = "Database ID of the tenant", required = true)
+    @Parameter(name = "dataspaceId", description = "Database ID of the dataspace", required = true)
+    public ResponseEntity<Tenant> offboardTenantFromDataspace(@PathVariable Long serviceProviderId,
+                                                              @PathVariable Long tenantId,
+                                                              @PathVariable Long dataspaceId) {
+        var tenant = tenantService.offboardFromDataspace(serviceProviderId, tenantId, dataspaceId);
+        return ResponseEntity.ok(tenant);
     }
 
 }

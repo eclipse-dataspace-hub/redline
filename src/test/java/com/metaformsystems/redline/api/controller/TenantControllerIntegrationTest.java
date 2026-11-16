@@ -31,12 +31,16 @@ import com.metaformsystems.redline.domain.repository.DataspaceRepository;
 import com.metaformsystems.redline.domain.repository.ParticipantRepository;
 import com.metaformsystems.redline.domain.repository.ServiceProviderRepository;
 import com.metaformsystems.redline.domain.repository.TenantRepository;
+import com.metaformsystems.redline.domain.service.TenantService;
 import com.metaformsystems.redline.domain.service.WebDidResolver;
+import jakarta.persistence.EntityManager;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -59,6 +63,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -93,6 +98,12 @@ class TenantControllerIntegrationTest {
 
     @Autowired
     private ParticipantRepository participantRepository;
+
+    @Autowired
+    private TenantService tenantService;
+
+    @Autowired
+    private EntityManager entityManager;
 
     @MockitoBean("token-exchange")
     private TokenProvider tokenProvider;
@@ -587,6 +598,151 @@ class TenantControllerIntegrationTest {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(404))
                 .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("Participant not found")));
+    }
+
+    @Test
+    void shouldOnboardTenantToDataspace() throws Exception {
+        var infos = List.of(new DataspaceInfo(dataspace.getId(), List.of(), List.of(), Map.of()));
+        var registration = new TenantRegistration("New Tenant", infos);
+        var tenant = tenantService.registerTenant(serviceProvider.getId(), registration);
+
+        var newDataspace = new Dataspace();
+        newDataspace.setName("Second Dataspace");
+        var newDataspaceId = dataspaceRepository.save(newDataspace).getId();
+        entityManager.flush();
+        entityManager.clear();
+
+        var request = new DataspaceInfo(newDataspaceId, List.of("agreement1"), List.of("role1"), Map.of("key", "value"));
+
+        mockMvc.perform(post("/api/ui/service-providers/{serviceProviderId}/tenants/{tenantId}/dataspaces",
+                        serviceProvider.getId(), tenant.id())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(tenant.id()))
+                .andExpect(jsonPath("$.participants[0].dataspaceInfos", hasSize(2)));
+
+        entityManager.flush();
+        entityManager.clear();
+        var saved = participantRepository.findById(tenant.participants().getFirst().id()).orElseThrow();
+        var info = saved.getDataspaceInfos().stream()
+                .filter(i -> i.getDataspaceId().equals(newDataspaceId))
+                .findFirst().orElseThrow();
+        assertThat(info.getAgreementTypes()).containsExactly("agreement1");
+        assertThat(info.getRoles()).containsExactly("role1");
+        assertThat(info.getProperties()).containsEntry("key", "value");
+    }
+
+    @Test
+    void shouldOnboardTenantToDataspace_whenDataspaceNotFound() throws Exception {
+        var infos = List.of(new DataspaceInfo(dataspace.getId(), List.of(), List.of(), Map.of()));
+        var registration = new TenantRegistration("New Tenant", infos);
+        var tenant = tenantService.registerTenant(serviceProvider.getId(), registration);
+
+        var request = new DataspaceInfo(999L, List.of(), List.of(), Map.of());
+
+        mockMvc.perform(post("/api/ui/service-providers/{serviceProviderId}/tenants/{tenantId}/dataspaces",
+                        serviceProvider.getId(), tenant.id())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(404))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("Dataspace not found")));
+    }
+
+    @Test
+    void shouldOffboardTenantFromDataspace() throws Exception {
+        var secondDataspace = new Dataspace();
+        secondDataspace.setName("Second Dataspace");
+        secondDataspace = dataspaceRepository.save(secondDataspace);
+
+        var infos = List.of(
+                new DataspaceInfo(dataspace.getId(), List.of(), List.of(), Map.of()),
+                new DataspaceInfo(secondDataspace.getId(), List.of(), List.of(), Map.of()));
+        var registration = new TenantRegistration("New Tenant", infos);
+        var tenant = tenantService.registerTenant(serviceProvider.getId(), registration);
+        entityManager.flush();
+        entityManager.clear();
+
+        mockMvc.perform(delete("/api/ui/service-providers/{serviceProviderId}/tenants/{tenantId}/dataspaces/{dataspaceId}",
+                        serviceProvider.getId(), tenant.id(), dataspace.getId()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(tenant.id()))
+                .andExpect(jsonPath("$.participants[0].dataspaceInfos", hasSize(1)))
+                .andExpect(jsonPath("$.participants[0].dataspaceInfos[0].dataspaceId").value(secondDataspace.getId()));
+
+        entityManager.flush();
+        entityManager.clear();
+        var saved = participantRepository.findById(tenant.participants().getFirst().id()).orElseThrow();
+        assertThat(saved.getDataspaceInfos()).hasSize(1);
+        assertThat(saved.getDataspaceInfos().iterator().next().getDataspaceId()).isEqualTo(secondDataspace.getId());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "null", "{", ""})
+    void shouldRejectInvalidOnboardingData(String body) throws Exception {
+        var tenant = tenantService.registerTenant(serviceProvider.getId(), new TenantRegistration("Test Tenant", List.of()));
+
+        mockMvc.perform(post("/api/ui/service-providers/{serviceProviderId}/tenants/{tenantId}/dataspaces",
+                        serviceProvider.getId(), tenant.id())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+    }
+
+    @Test
+    void shouldRejectAmbiguousOnboarding() throws Exception {
+        var tenant = tenantService.registerTenant(serviceProvider.getId(), new TenantRegistration("Test Tenant", List.of()));
+        var entity = tenantRepository.findById(tenant.id()).orElseThrow();
+        var otherParticipant = new Participant();
+        otherParticipant.setIdentifier("Other identity");
+        entity.addParticipant(otherParticipant);
+        participantRepository.save(otherParticipant);
+
+        mockMvc.perform(post("/api/ui/service-providers/{serviceProviderId}/tenants/{tenantId}/dataspaces",
+                        serviceProvider.getId(), tenant.id())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new DataspaceInfo(dataspace.getId(), null, null, null))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("Cannot select a unique participant")));
+    }
+
+    @Test
+    void shouldRejectOnboardingForAnotherProvider() throws Exception {
+        var tenant = tenantService.registerTenant(serviceProvider.getId(), new TenantRegistration("Test Tenant", List.of()));
+
+        mockMvc.perform(post("/api/ui/service-providers/{serviceProviderId}/tenants/{tenantId}/dataspaces",
+                        999L, tenant.id())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new DataspaceInfo(dataspace.getId(), null, null, null))))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("does not belong to service provider")));
+    }
+
+    @Test
+    void shouldRejectOffboardingForAnotherProvider() throws Exception {
+        var tenant = tenantService.registerTenant(serviceProvider.getId(), new TenantRegistration("Test Tenant",
+                List.of(new DataspaceInfo(dataspace.getId(), null, null, null))));
+
+        mockMvc.perform(delete("/api/ui/service-providers/{serviceProviderId}/tenants/{tenantId}/dataspaces/{dataspaceId}",
+                        999L, tenant.id(), dataspace.getId()))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("does not belong to service provider")));
+        assertThat(participantRepository.findById(tenant.participants().getFirst().id()).orElseThrow().getDataspaceInfos()).hasSize(1);
+    }
+
+    @Test
+    void shouldOffboardTenantFromDataspace_whenNotAMember() throws Exception {
+        var infos = List.of(new DataspaceInfo(dataspace.getId(), List.of(), List.of(), Map.of()));
+        var registration = new TenantRegistration("New Tenant", infos);
+        var tenant = tenantService.registerTenant(serviceProvider.getId(), registration);
+
+        mockMvc.perform(delete("/api/ui/service-providers/{serviceProviderId}/tenants/{tenantId}/dataspaces/{dataspaceId}",
+                        serviceProvider.getId(), tenant.id(), 999L))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(404))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("is not a member")));
     }
 
 }

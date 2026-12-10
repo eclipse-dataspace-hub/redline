@@ -1,0 +1,36 @@
+meta {
+  name: Remove tenant from dataspace
+  type: http
+  seq: 16
+}
+
+delete {
+  url: {{baseUrl}}/api/ui/service-providers/{{providerId}}/tenants/{{tenant_id}}/dataspaces/{{dataspaceId}}
+  body: none
+  auth: inherit
+}
+
+script:post-response {
+  const body = res.getBody();
+  const dataspaceId = Number(bru.getVar("dataspaceId"));
+
+  test("Should return OK", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+
+  test("Should have an ID", function () {
+    expect(body).to.have.property("id");
+  });
+
+  test("Should no longer contain the dataspace membership", function () {
+    const found = body.participants.some(participant =>
+      participant.dataspaceInfos.some(info => info.dataspaceId === dataspaceId));
+    expect(found).to.be.false;
+  });
+}
+
+docs {
+  Set the `dataspaceId` collection or environment variable to the database ID used
+  for onboarding. This removes local membership metadata and partner references
+  from all tenant participants; it does not deprovision participant resources.
+}

@@ -46,7 +46,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -113,14 +115,9 @@ public class TenantService {
         participant.setIdentifier(registration.tenantName());
         participant.setTenant(tenant);
 
-        // FIXME for now, register in all dataspaces. This should be changed to support tenant registration in specific dataspaces.
-        var dataspaces = registration.dataspaceInfos().stream().map(i -> {
-            var info = new DataspaceInfo();
-            info.setRoles(i.getRoles());
-            info.setAgreementTypes(i.getAgreementTypes());
-            info.setDataspaceId(i.getDataspaceId());
-            return info;
-        }).collect(toSet());
+        var dataspaces = registration.dataspaceInfos().stream()
+                .map(this::toDataspaceInfo)
+                .collect(toSet());
 
         participant.setDataspaceInfos(dataspaces);
 
@@ -272,6 +269,112 @@ public class TenantService {
                 .flatMap(i -> i.getPartners().stream())
                 .map(r -> new PartnerReference(r.identifier(), r.nickname(), r.properties()))
                 .toList();
+    }
+
+    /**
+     * Onboards a tenant to a dataspace after registration by adding or updating the {@link DataspaceInfo} of the
+     * tenant's participant. The dataspace must already exist. An existing membership selects the participant;
+     * otherwise the tenant must have at most one participant to avoid selecting an arbitrary identity.
+     *
+     * @param providerId the service provider that owns the tenant
+     * @param tenantId   the tenant to onboard
+     * @param request    the dataspace to join together with the participant's roles and agreement types
+     * @return the updated tenant
+     */
+    @Transactional
+    public Tenant onboardToDataspace(Long providerId, Long tenantId, com.metaformsystems.redline.api.dto.request.DataspaceInfo request) {
+        if (request == null || request.getDataspaceId() == null) {
+            throw new IllegalArgumentException("dataspaceId must be provided");
+        }
+        var tenant = getTenantEntity(providerId, tenantId);
+        if (!dataspaceRepository.existsById(request.getDataspaceId())) {
+            throw new ObjectNotFoundException("Dataspace not found with id: " + request.getDataspaceId());
+        }
+
+        var participant = getOrCreateParticipant(tenant, request.getDataspaceId());
+
+        var dataspaceInfo = participant.getDataspaceInfos().stream()
+                .filter(info -> info.getDataspaceId().equals(request.getDataspaceId()))
+                .findFirst()
+                .orElse(null);
+
+        if (dataspaceInfo == null) {
+            dataspaceInfo = toDataspaceInfo(request);
+            participant.getDataspaceInfos().add(dataspaceInfo);
+        } else {
+            updateDataspaceInfo(dataspaceInfo, request);
+        }
+
+        participantRepository.save(participant);
+        return toTenantResource(tenant);
+    }
+
+    /**
+     * Removes a tenant from a dataspace by deleting the corresponding {@link DataspaceInfo}, including partner
+     * references, from all of the tenant's participants. Participant resources are not deprovisioned.
+     *
+     * @param providerId  the service provider that owns the tenant
+     * @param tenantId    the tenant that is leaving
+     * @param dataspaceId the dataspace to leave
+     * @return the updated tenant
+     */
+    @Transactional
+    public Tenant offboardFromDataspace(Long providerId, Long tenantId, Long dataspaceId) {
+        var tenant = getTenantEntity(providerId, tenantId);
+
+        var isMember = tenant.getParticipants().stream()
+                .flatMap(p -> p.getDataspaceInfos().stream())
+                .anyMatch(info -> info.getDataspaceId().equals(dataspaceId));
+        if (!isMember) {
+            throw new ObjectNotFoundException(
+                    "Tenant " + tenantId + " is not a member of dataspace " + dataspaceId);
+        }
+
+        tenant.getParticipants().forEach(p -> p.getDataspaceInfos()
+                .removeIf(info -> info.getDataspaceId().equals(dataspaceId)));
+        // The participants are managed; dirty checking persists removals, including orphaned dataspace metadata.
+        return toTenantResource(tenant);
+    }
+
+    private com.metaformsystems.redline.domain.entity.Tenant getTenantEntity(Long providerId, Long tenantId) {
+        var tenant = tenantRepository.findById(tenantId)
+                .orElseThrow(() -> new ObjectNotFoundException("Tenant not found with id: " + tenantId));
+        if (tenant.getServiceProvider() == null || !tenant.getServiceProvider().getId().equals(providerId)) {
+            throw new ObjectNotFoundException("Tenant " + tenantId + " does not belong to service provider " + providerId);
+        }
+        return tenant;
+    }
+
+    private com.metaformsystems.redline.domain.entity.Participant getOrCreateParticipant(
+            com.metaformsystems.redline.domain.entity.Tenant tenant, Long dataspaceId) {
+        var members = tenant.getParticipants().stream()
+                .filter(p -> p.getDataspaceInfos().stream().anyMatch(info -> info.getDataspaceId().equals(dataspaceId)))
+                .toList();
+        var candidates = members.isEmpty() ? List.copyOf(tenant.getParticipants()) : members;
+        if (candidates.size() > 1) {
+            throw new IllegalArgumentException("Cannot select a unique participant for tenant " + tenant.getId()
+                    + " and dataspace " + dataspaceId);
+        }
+        if (!candidates.isEmpty()) {
+            return candidates.getFirst();
+        }
+        var participant = new com.metaformsystems.redline.domain.entity.Participant();
+        participant.setIdentifier(tenant.getName());
+        tenant.addParticipant(participant);
+        return participant;
+    }
+
+    private DataspaceInfo toDataspaceInfo(com.metaformsystems.redline.api.dto.request.DataspaceInfo source) {
+        var info = new DataspaceInfo();
+        info.setDataspaceId(source.getDataspaceId());
+        updateDataspaceInfo(info, source);
+        return info;
+    }
+
+    private void updateDataspaceInfo(DataspaceInfo target, com.metaformsystems.redline.api.dto.request.DataspaceInfo source) {
+        target.setAgreementTypes(new ArrayList<>(source.getAgreementTypes() != null ? source.getAgreementTypes() : List.of()));
+        target.setRoles(new ArrayList<>(source.getRoles() != null ? source.getRoles() : List.of()));
+        target.setProperties(new HashMap<>(source.getProperties() != null ? source.getProperties() : Map.of()));
     }
 
     @Transactional

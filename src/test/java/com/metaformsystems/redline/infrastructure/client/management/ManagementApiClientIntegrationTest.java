@@ -442,7 +442,7 @@ class ManagementApiClientIntegrationTest {
 
         // Assert
         var celRequest = mockWebServer.takeRequest();
-        assertThat(celRequest.getPath()).isEqualTo("/v5beta/celexpressions");
+        assertThat(celRequest.getPath()).isEqualTo("/v5/celexpressions");
         assertThat(celRequest.getHeader("Authorization")).isEqualTo("Bearer test-token");
         assertThat(celRequest.getBody().readUtf8()).contains("cel-123");
     }
@@ -465,7 +465,7 @@ class ManagementApiClientIntegrationTest {
 
         // Assert
         var dataplaneRequest = mockWebServer.takeRequest();
-        assertThat(dataplaneRequest.getPath()).isEqualTo("/v5beta/participants/%s/dataplanes".formatted(participantContextId));
+        assertThat(dataplaneRequest.getPath()).isEqualTo("/v5/participants/%s/dataplanes".formatted(participantContextId));
         assertThat(dataplaneRequest.getHeader("Authorization")).isEqualTo("Bearer test-token");
     }
 

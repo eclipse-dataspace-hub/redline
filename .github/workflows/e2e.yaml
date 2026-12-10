@@ -63,7 +63,9 @@ jobs:
         run: |-
           helm repo add traefik https://traefik.github.io/charts
           helm repo update
-          helm upgrade --install --namespace traefik traefik traefik/traefik --create-namespace -f jad/values.yaml
+          # JAD's values.yaml uses the `logs` key, which was removed in Traefik chart 41.
+          # Pin the last compatible chart version until JAD updates its values.
+          helm upgrade --install --namespace traefik traefik traefik/traefik --version 40.3.0 --create-namespace -f jad/values.yaml
           
           # Wait for traefik to be ready
           kubectl rollout status deployment/traefik -n traefik --timeout=120s
